@@ -1,0 +1,6 @@
+{
+  "name": "Bahaa Soft Pro V128",
+  "description": "نظام بهاء سوفت للمحاسبة والإدارة التجارية المتكامل — تطبيق ويب متجاوب وPWA",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

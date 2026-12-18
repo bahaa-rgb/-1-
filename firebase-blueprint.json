@@ -1,0 +1,161 @@
+{
+  "entities": {
+    "License": {
+      "title": "License",
+      "description": "Subscription license document owned by a facility manager.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "plan": { "type": "string", "enum": ["none", "trial", "monthly", "yearly", "annual", "lifetime"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "expired"] },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "plan", "status"]
+    },
+    "LicensePing": {
+      "title": "LicensePing",
+      "description": "Per-user server timestamp ping used for clock verification.",
+      "type": "object",
+      "properties": {
+        "ts": { "type": "string", "format": "date-time" },
+        "uid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["ts"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Lookup record mapping an employee Firebase Auth UID to their facility ownerUid.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["employee"] },
+        "active": { "type": "boolean" },
+        "approved": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "lastLoginAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "ownerUid", "role", "active", "approved", "deleted"]
+    },
+    "TenantStaffMember": {
+      "title": "TenantStaffMember",
+      "description": "Authoritative employee profile, status, and granular RBAC permissions for a facility.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "jobTitle": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["employee"] },
+        "active": { "type": "boolean" },
+        "approved": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "permissions": { "type": "array" },
+        "permActions": { "type": "object" },
+        "permWarehouses": { "type": "object" },
+        "allowedWarehouses": { "type": "array" },
+        "allowedCashIds": { "type": "array" },
+        "allowedBankIds": { "type": "array" },
+        "sessionVersion": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 254 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" },
+        "lastLoginAtMs": { "type": "number" },
+        "lastLoginDeviceId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "ownerUid", "email", "displayName", "role", "active", "approved", "deleted", "permissions"]
+    },
+    "TenantAppData": {
+      "title": "TenantAppData",
+      "description": "Single unified real-time synced database snapshot shared by owner and authorized employees.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rev": { "type": "number" },
+        "updatedByClient": { "type": "string", "maxLength": 80 },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 160 },
+        "updatedByEmail": { "type": "string", "maxLength": 254 },
+        "updatedByRole": { "type": "string", "maxLength": 40 },
+        "lastOpType": { "type": "string", "maxLength": 64 },
+        "lastOpRef": { "type": "string", "maxLength": 120 },
+        "updatedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "db": { "type": "object" }
+      },
+      "required": ["ownerUid", "rev", "updatedByUid", "db"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable append-only audit record for every operation performed in the facility.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "refNo": { "type": "string", "maxLength": 80 },
+        "opType": { "type": "string", "maxLength": 64 },
+        "module": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "enum": ["view", "add", "edit", "delete", "status", "login", "security"] },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 160 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "amount": { "type": "number" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "opType", "action", "actorUid", "actorName", "actorRole", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/licenses/{uid}": {
+      "schema": { "$ref": "License" },
+      "description": "Owner subscription license status; readable by owner and linked active employees."
+    },
+    "/license_pings/{uid}": {
+      "schema": { "$ref": "LicensePing" },
+      "description": "Server timestamp ping for anti-tamper clock checks."
+    },
+    "/license_keys/{keyId}": {
+      "schema": { "$ref": "License" },
+      "description": "Activation keys and fallback system update metadata (managed by system admin)."
+    },
+    "/site_settings/{docId}": {
+      "schema": { "$ref": "License" },
+      "description": "Public site configuration."
+    },
+    "/site_updates/{updateId}": {
+      "schema": { "$ref": "License" },
+      "description": "Public app update feed."
+    },
+    "/staff_directory/{uid}": {
+      "schema": { "$ref": "StaffDirectoryEntry" },
+      "description": "Directory mapping employee Auth UID to facility ownerUid and active status."
+    },
+    "/tenants/{ownerUid}/staff/{uid}": {
+      "schema": { "$ref": "TenantStaffMember" },
+      "description": "Employee profile, status, permissions, warehouse/treasury scope, and last login."
+    },
+    "/tenants/{ownerUid}/app_data/{docId}": {
+      "schema": { "$ref": "TenantAppData" },
+      "description": "Shared facility accounting database document (`main`) synced in real time."
+    },
+    "/tenants/{ownerUid}/activity_logs/{logId}": {
+      "schema": { "$ref": "ActivityLog" },
+      "description": "Append-only audit trail of all owner and employee operations."
+    }
+  }
+}

@@ -1,0 +1,79 @@
+name: Deploy Firebase (bahaasoftpro)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'firebase.json'
+      - '.firebaserc'
+      - 'functions/**'
+  workflow_dispatch:
+    inputs:
+      include_hosting:
+        description: 'Build and deploy Firebase Hosting (dist/) as well'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: firebase-deploy-bahaasoftpro
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy rules, indexes & Cloud Functions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      FIREBASE_PROJECT_ID: bahaasoftpro
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Cloud Functions dependencies
+        run: npm --prefix functions ci || npm --prefix functions install
+
+      - name: Validate Cloud Functions & JSON configs
+        run: |
+          node --check functions/index.js
+          node -e "['firebase.json','.firebaserc','firestore.indexes.json','functions/package.json'].forEach(f => JSON.parse(require('fs').readFileSync(f,'utf8')))"
+
+      - name: Build web app (optional Hosting deploy)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_hosting }}
+        run: |
+          npm ci || npm install
+          npm run build
+
+      - name: Authenticate with Firebase Service Account
+        id: auth
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_BAHAASOFTPRO }}
+        run: |
+          if [ -z "$SA_JSON" ]; then
+            echo "::error::Missing GitHub Secret FIREBASE_SERVICE_ACCOUNT_BAHAASOFTPRO. Add it in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/firebase-sa.json"
+          chmod 600 "$RUNNER_TEMP/firebase-sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-sa.json" >> "$GITHUB_ENV"
+
+      - name: Deploy Firestore rules, indexes & Cloud Functions
+        run: |
+          TARGETS="firestore:rules,firestore:indexes,functions"
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.include_hosting }}" = "true" ]; then
+            TARGETS="${TARGETS},hosting"
+          fi
+          npx --yes firebase-tools@latest deploy --project "$FIREBASE_PROJECT_ID" --only "$TARGETS" --non-interactive
+
+      - name: Cleanup temporary credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-sa.json"

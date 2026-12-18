@@ -1,0 +1,376 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(ownerUid) {
+      return isSignedIn() && isValidId(ownerUid) && request.auth.uid == ownerUid;
+    }
+
+    function staffDocPath(ownerUid, uid) {
+      return /databases/$(database)/documents/tenants/$(ownerUid)/staff/$(uid);
+    }
+
+    function licenseDocPath(ownerUid) {
+      return /databases/$(database)/documents/licenses/$(ownerUid);
+    }
+
+    function isNotAnEmployee(uid) {
+      return !exists(/databases/$(database)/documents/staff_directory/$(uid))
+        || get(/databases/$(database)/documents/staff_directory/$(uid)).data.deleted == true;
+    }
+
+    function isOwnerLicenseActive(ownerUid) {
+      return exists(licenseDocPath(ownerUid))
+        && get(licenseDocPath(ownerUid)).data.status == 'active'
+        && get(licenseDocPath(ownerUid)).data.plan in ['monthly', 'yearly', 'annual', 'lifetime']
+        && (
+          get(licenseDocPath(ownerUid)).data.plan == 'lifetime'
+          || (
+            get(licenseDocPath(ownerUid)).data.expiresAt is timestamp
+            && get(licenseDocPath(ownerUid)).data.expiresAt > request.time
+          )
+        );
+    }
+
+    function isActiveEmployeeOf(ownerUid) {
+      return isSignedIn()
+        && isValidId(ownerUid)
+        && request.auth.uid != ownerUid
+        && exists(staffDocPath(ownerUid, request.auth.uid))
+        && get(staffDocPath(ownerUid, request.auth.uid)).data.uid == request.auth.uid
+        && get(staffDocPath(ownerUid, request.auth.uid)).data.ownerUid == ownerUid
+        && get(staffDocPath(ownerUid, request.auth.uid)).data.role == 'employee'
+        && get(staffDocPath(ownerUid, request.auth.uid)).data.active == true
+        && get(staffDocPath(ownerUid, request.auth.uid)).data.approved == true
+        && get(staffDocPath(ownerUid, request.auth.uid)).data.deleted != true;
+    }
+
+    function isValidStaffMember(data, ownerUid, uid) {
+      return data.uid == uid
+        && data.ownerUid == ownerUid
+        && data.role == 'employee'
+        && data.active is bool
+        && data.approved is bool
+        && data.deleted is bool
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 160))
+        && (!('jobTitle' in data) || (data.jobTitle is string && data.jobTitle.size() <= 120))
+        && (!('permissions' in data) || (
+          data.permissions is list
+          && data.permissions.size() <= 40
+          && !('users' in data.permissions)
+        ))
+        && (!('permActions' in data) || data.permActions is map)
+        && (!('permWarehouses' in data) || data.permWarehouses is map)
+        && (!('allowedWarehouses' in data) || (data.allowedWarehouses is list && data.allowedWarehouses.size() <= 100))
+        && (!('allowedCashIds' in data) || (data.allowedCashIds is list && data.allowedCashIds.size() <= 100))
+        && (!('allowedBankIds' in data) || (data.allowedBankIds is list && data.allowedBankIds.size() <= 100))
+        && (!('password' in data))
+        && (!('confirmPassword' in data))
+        && (!('hash' in data))
+        && (!('salt' in data));
+    }
+
+    function isValidStaffDirectory(data, uid) {
+      return data.uid == uid
+        && isValidId(data.ownerUid)
+        && data.role == 'employee'
+        && data.active is bool
+        && data.approved is bool
+        && data.deleted is bool
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 160))
+        && (!('password' in data))
+        && (!('confirmPassword' in data));
+    }
+
+    function isValidAppDataPayload(data, ownerUid) {
+      return data.ownerUid == ownerUid
+        && data.rev is int
+        && data.rev >= 1
+        && data.updatedByUid == request.auth.uid
+        && data.db is map
+        && (!('updatedByClient' in data) || (data.updatedByClient is string && data.updatedByClient.size() <= 80))
+        && (!('updatedByEmail' in data) || (data.updatedByEmail is string && data.updatedByEmail.size() <= 254))
+        && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 160))
+        && (!('updatedByRole' in data) || (data.updatedByRole is string && data.updatedByRole.size() <= 40))
+        && (!('lastOpType' in data) || (data.lastOpType is string && data.lastOpType.size() <= 64))
+        && (!('lastOpRef' in data) || (data.lastOpRef is string && data.lastOpRef.size() <= 120));
+    }
+
+    function isValidActivityLog(data, ownerUid) {
+      return data.ownerUid == ownerUid
+        && data.actorUid == request.auth.uid
+        && data.opType is string && data.opType.size() > 0 && data.opType.size() <= 64
+        && data.action in ['view', 'add', 'edit', 'delete', 'status', 'login', 'security']
+        && data.actorName is string && data.actorName.size() <= 160
+        && data.actorRole is string && data.actorRole.size() <= 40
+        && data.summary is string && data.summary.size() <= 500
+        && data.createdAt == request.time
+        && (!('refNo' in data) || (data.refNo is string && data.refNo.size() <= 80))
+        && (!('module' in data) || (data.module is string && data.module.size() <= 40))
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 40))
+        && (!('amount' in data) || data.amount is number);
+    }
+
+    // ---------------------------------------------------------
+    // 1. Public Read-Only App Metadata
+    // ---------------------------------------------------------
+    match /site_settings/{docId} {
+      allow get: if docId == 'public';
+      allow list, create, update, delete: if false;
+    }
+
+    match /site_updates/{updateId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 2. Clock Verification Ping
+    // ---------------------------------------------------------
+    match /license_pings/{uid} {
+      allow get: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && incoming().keys().hasOnly(['ts', 'uid'])
+        && incoming().ts == request.time;
+      allow list, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 3. Licenses (Owner + Linked Active Employees can Read)
+    // ---------------------------------------------------------
+    match /licenses/{uid} {
+      allow get: if isOwner(uid) || isActiveEmployeeOf(uid);
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && isNotAnEmployee(uid)
+        && incoming().uid == uid
+        && incoming().plan == 'trial'
+        && incoming().status == 'active';
+      allow update: if isOwner(uid)
+        && isNotAnEmployee(uid)
+        && incoming().uid == existing().uid
+        && (
+          // Binding deviceId when blank
+          (
+            (!('deviceId' in existing()) || existing().deviceId == '')
+            && incoming().diff(existing()).affectedKeys().hasOnly(['deviceId'])
+            && incoming().deviceId is string
+            && incoming().deviceId.size() <= 128
+          )
+          // Redeeming a valid unused activation key atomically in same batch/transaction
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'plan', 'status', 'deviceId', 'expiresAt', 'activatedAt',
+              'lastKey', 'licenseCode', 'licenseRev', 'updatedAt'
+            ])
+            && incoming().status == 'active'
+            && incoming().plan in ['monthly', 'yearly', 'annual', 'lifetime']
+          )
+        );
+      allow delete: if false;
+    }
+
+    // License Keys & Fallback Update Notice (kept compatible with V128)
+    match /license_keys/{keyId} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow update: if isSignedIn()
+        && existing().used != true
+        && incoming().used == true
+        && incoming().usedByUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedByUid', 'usedByEmail', 'usedAt', 'deviceId']);
+      allow create, delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 4. Staff Directory (Lookup by UID Only — No Global Listing)
+    // ---------------------------------------------------------
+    match /staff_directory/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        request.auth.uid == uid
+        || existing().ownerUid == request.auth.uid
+      );
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && uid != request.auth.uid
+        && isNotAnEmployee(request.auth.uid)
+        && isOwnerLicenseActive(request.auth.uid)
+        && incoming().ownerUid == request.auth.uid
+        && isValidStaffDirectory(incoming(), uid);
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidStaffDirectory(incoming(), uid)
+        && (
+          // Owner manages their own employees' directory records
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && isNotAnEmployee(request.auth.uid)
+            && isOwnerLicenseActive(request.auth.uid)
+            && incoming().uid == existing().uid
+          )
+          // Active employee can ONLY record their own lastLoginAt metadata
+          || (
+            request.auth.uid == uid
+            && existing().active == true
+            && existing().approved == true
+            && existing().deleted != true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'lastLoginAtMs', 'updatedAt'])
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().approved == existing().approved
+            && incoming().deleted == existing().deleted
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------
+    // 5. Tenant-Scoped Data (Unified Facility Database)
+    // ---------------------------------------------------------
+    match /tenants/{ownerUid} {
+      allow read, write: if false;
+
+      // 5a. Staff profiles & granular RBAC permissions
+      match /staff/{uid} {
+        allow get: if isValidId(ownerUid) && isValidId(uid) && (
+          isOwner(ownerUid)
+          || (request.auth != null && request.auth.uid == uid)
+        );
+        allow list: if isOwner(ownerUid) && isNotAnEmployee(request.auth.uid);
+
+        allow create: if isOwner(ownerUid)
+          && isValidId(uid)
+          && uid != ownerUid
+          && isNotAnEmployee(ownerUid)
+          && isOwnerLicenseActive(ownerUid)
+          && isValidStaffMember(incoming(), ownerUid, uid);
+
+        allow update: if isValidId(ownerUid)
+          && isValidId(uid)
+          && isValidStaffMember(incoming(), ownerUid, uid)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().uid == existing().uid
+          && (
+            // Owner ONLY can update staff permissions, status, profile, or soft-delete
+            (
+              isOwner(ownerUid)
+              && uid != ownerUid
+              && isNotAnEmployee(ownerUid)
+              && isOwnerLicenseActive(ownerUid)
+            )
+            // Employee can ONLY update their own lastLogin timestamps on sign-in
+            || (
+              isActiveEmployeeOf(ownerUid)
+              && request.auth.uid == uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['lastLoginAt', 'lastLoginAtMs', 'lastLoginDeviceId'])
+              && incoming().active == existing().active
+              && incoming().approved == existing().approved
+              && incoming().deleted == existing().deleted
+              && incoming().role == existing().role
+              && incoming().permissions == existing().permissions
+              && incoming().permActions == existing().permActions
+              && incoming().permWarehouses == existing().permWarehouses
+              && incoming().allowedWarehouses == existing().allowedWarehouses
+              && incoming().allowedCashIds == existing().allowedCashIds
+              && incoming().allowedBankIds == existing().allowedBankIds
+            )
+          );
+
+        // Preserve historical audit integrity: soft-delete via active=false, deleted=true
+        allow delete: if false;
+      }
+
+      // 5b. Shared Unified Accounting & Inventory Database (app_data/main)
+      match /app_data/{docId} {
+        allow get: if docId == 'main'
+          && isValidId(ownerUid)
+          && (
+            isOwner(ownerUid)
+            || (isActiveEmployeeOf(ownerUid) && isOwnerLicenseActive(ownerUid))
+          );
+        allow list: if false;
+
+        allow create: if docId == 'main'
+          && isOwner(ownerUid)
+          && isNotAnEmployee(ownerUid)
+          && isValidAppDataPayload(incoming(), ownerUid);
+
+        allow update: if docId == 'main'
+          && isValidId(ownerUid)
+          && isValidAppDataPayload(incoming(), ownerUid)
+          && incoming().ownerUid == existing().ownerUid
+          && (
+            // Facility owner has full database sync write access
+            (isOwner(ownerUid) && isNotAnEmployee(ownerUid))
+            // Active approved employee can write shared business ops ONLY (NEVER modify users list or adminApiUrl!)
+            || (
+              isActiveEmployeeOf(ownerUid)
+              && isOwnerLicenseActive(ownerUid)
+              && incoming().rev >= existing().rev
+              && incoming().db.users == existing().db.users
+              && (!('settings' in existing().db) || !('adminApiUrl' in existing().db.settings)
+                  || (('settings' in incoming().db) && incoming().db.settings.adminApiUrl == existing().db.settings.adminApiUrl))
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      // 5c. Immutable Audit & Activity Logs (Per-Operation Actor Tracking)
+      match /activity_logs/{logId} {
+        allow get: if isValidId(ownerUid) && isValidId(logId) && (
+          isOwner(ownerUid)
+          || (isActiveEmployeeOf(ownerUid) && existing().actorUid == request.auth.uid)
+        );
+        allow list: if isOwner(ownerUid)
+          || (isActiveEmployeeOf(ownerUid) && existing().actorUid == request.auth.uid);
+
+        allow create: if isValidId(ownerUid)
+          && isValidId(logId)
+          && isValidActivityLog(incoming(), ownerUid)
+          && (
+            isOwner(ownerUid)
+            || (isActiveEmployeeOf(ownerUid) && isOwnerLicenseActive(ownerUid))
+          );
+
+        // Append-only audit trail: nobody can alter or delete historical logs
+        allow update, delete: if false;
+      }
+    }
+  }
+}
